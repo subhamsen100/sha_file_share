@@ -7,6 +7,7 @@ import { formatBytes } from "@/lib/text";
 
 type Limits = { maxFiles: number; maxFileMb: number; maxBatchMb: number };
 type Status = "queued" | "uploading" | "done" | "failed";
+type Stage = "verify" | "upload" | "finish";
 type Item = { key: string; file: File; status: Status; progress: number };
 type Rejected = { name: string; reason: string };
 type Result = { code: string; expiresAt: string; rejected: Rejected[] };
@@ -33,16 +34,20 @@ export default function UploadForm({ lang, d, limits }: { lang: Lang; d: Dict; l
   const [name, setName] = useState("");
   const [note, setNote] = useState("");
   const [messages, setMessages] = useState<string[]>([]);
-  const [sending, setSending] = useState(false);
+  const [stage, setStage] = useState<Stage | null>(null);
+  const sending = stage !== null;
   const [result, setResult] = useState<Result | null>(null);
   const [rejected, setRejected] = useState<Rejected[]>([]);
   const [dragging, setDragging] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const tsBox = useRef<HTMLDivElement>(null);
-  const ts = useRef<{ started: boolean; id?: string; token?: string; waiters: ((t: string) => void)[] }>({
-    started: false,
-    waiters: [],
-  });
+  const ts = useRef<{
+    started: boolean;
+    id?: string;
+    token?: string;
+    error?: string;
+    waiters: { resolve: (t: string) => void; reject: (e: Error) => void }[];
+  }>({ started: false, waiters: [] });
 
   // Ask before leaving mid-upload.
   useEffect(() => {
@@ -68,12 +73,19 @@ export default function UploadForm({ lang, d, limits }: { lang: Lang; d: Dict; l
       ts.current.id = window.turnstile!.render(tsBox.current!, {
         sitekey: SITE_KEY,
         appearance: "interaction-only",
-        language: lang,
         callback: (tok: string) => {
           ts.current.token = tok;
-          ts.current.waiters.splice(0).forEach((w) => w(tok));
+          ts.current.error = undefined;
+          ts.current.waiters.splice(0).forEach((w) => w.resolve(tok));
         },
         "expired-callback": () => (ts.current.token = undefined),
+        // e.g. 110200 = this domain is not in the widget's hostname list
+        "error-callback": (code: string) => {
+          console.warn("Turnstile error", code);
+          ts.current.error = code;
+          ts.current.waiters.splice(0).forEach((w) => w.reject(new Error("bot_check_failed")));
+          return true;
+        },
       });
     };
     const s = document.createElement("script");
@@ -91,11 +103,25 @@ export default function UploadForm({ lang, d, limits }: { lang: Lang; d: Dict; l
       return tok;
     };
     if (ts.current.token) return Promise.resolve(take(ts.current.token));
+    if (ts.current.error && ts.current.id) {
+      // try once more after an earlier widget error
+      ts.current.error = undefined;
+      window.turnstile?.reset(ts.current.id);
+    }
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("bot_check_failed")), 30000);
-      ts.current.waiters.push((tok) => {
-        clearTimeout(timer);
-        resolve(take(tok));
+      const timer = setTimeout(() => {
+        console.warn("Turnstile gave no token within 30 s");
+        reject(new Error("bot_check_failed"));
+      }, 30000);
+      ts.current.waiters.push({
+        resolve: (tok) => {
+          clearTimeout(timer);
+          resolve(take(tok));
+        },
+        reject: (e) => {
+          clearTimeout(timer);
+          reject(e);
+        },
       });
     });
   }
@@ -134,7 +160,7 @@ export default function UploadForm({ lang, d, limits }: { lang: Lang; d: Dict; l
     if (name.trim().length < 2) return setMessages([t(d, "name_required")]);
     if (total > limits.maxBatchMb * MB) return setMessages([t(d, "batch_too_large", { max: limits.maxBatchMb })]);
 
-    setSending(true);
+    setStage("verify");
     setItems((cur) => cur.map((i) => ({ ...i, status: "queued", progress: 0 })));
     try {
       const turnstile = await turnstileToken();
@@ -149,6 +175,7 @@ export default function UploadForm({ lang, d, limits }: { lang: Lang; d: Dict; l
         },
       );
 
+      setStage("upload");
       // Same order as sent. One file failing does not stop the others.
       const jobs = items.map((item, idx) => ({ item, url: init.uploads[idx].url }));
       let cursor = 0;
@@ -163,6 +190,7 @@ export default function UploadForm({ lang, d, limits }: { lang: Lang; d: Dict; l
         }),
       );
 
+      setStage("finish");
       const res = await postJson<Result>("/api/uploads/complete", { batchId: init.batchId, secret: init.secret }, 2);
       setResult(res);
     } catch (e) {
@@ -171,7 +199,7 @@ export default function UploadForm({ lang, d, limits }: { lang: Lang; d: Dict; l
       setMessages([err ? t(d, err.error, { max: err.max ?? "", file: err.file ?? "" }) : t(d, (e as Error).message)]);
       setItems((cur) => cur.map((i) => ({ ...i, status: "queued", progress: 0 })));
     } finally {
-      setSending(false);
+      setStage(null);
     }
   }
 
@@ -329,10 +357,64 @@ export default function UploadForm({ lang, d, limits }: { lang: Lang; d: Dict; l
         disabled={sending || items.length === 0}
         className="w-full rounded-xl bg-blue-600 py-4 text-lg font-semibold text-white shadow-sm active:bg-blue-700 disabled:bg-neutral-300"
       >
-        {sending ? d.sending : t(d, "send", { n: items.length || "" })}
+        {sending ? (
+          <span className="inline-flex items-center gap-2">
+            <Spinner className="h-5 w-5" />
+            {d.sending}
+          </span>
+        ) : (
+          t(d, "send", { n: items.length || "" })
+        )}
       </button>
-      {sending && <p className="text-center text-sm text-neutral-500">{d.dontClose}</p>}
+      {stage && <Loader d={d} stage={stage} items={items} />}
     </form>
+  );
+}
+
+/** Overall progress card shown while sending: stage, files done, one bar for all bytes. */
+function Loader({ d, stage, items }: { d: Dict; stage: Stage; items: Item[] }) {
+  const total = items.reduce((n, i) => n + i.file.size, 0) || 1;
+  const sent = items.reduce((n, i) => n + Math.min(i.progress, 1) * i.file.size, 0);
+  const pct = stage === "verify" ? 0 : stage === "finish" ? 100 : Math.min(99, Math.floor((sent / total) * 100));
+  const done = items.filter((i) => i.status === "done").length;
+  const label =
+    stage === "verify"
+      ? d.stageVerify
+      : stage === "finish"
+        ? d.stageFinish
+        : t(d, "stageUpload", { done, n: items.length });
+  return (
+    <div className="rounded-2xl border border-blue-200 bg-blue-50 p-4" role="status" aria-live="polite">
+      <div className="flex items-center gap-3">
+        <Spinner className="h-6 w-6 shrink-0 text-blue-600" />
+        <p className="flex-1 text-sm font-medium text-blue-900">{label}</p>
+        {stage === "upload" && <span className="font-mono text-sm font-semibold text-blue-900">{pct}%</span>}
+      </div>
+      <div
+        className="mt-3 h-2.5 overflow-hidden rounded-full bg-blue-100"
+        role="progressbar"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={pct}
+      >
+        {stage === "upload" ? (
+          <div className="h-full rounded-full bg-blue-600 transition-[width] duration-300" style={{ width: `${pct}%` }} />
+        ) : (
+          // no byte count yet (security check) or server-side check: show an indeterminate bar
+          <div className="h-full w-1/3 rounded-full bg-blue-600 motion-safe:animate-[loader_1.2s_ease-in-out_infinite]" />
+        )}
+      </div>
+      <p className="mt-3 text-center text-xs text-blue-900/80">{d.dontClose}</p>
+    </div>
+  );
+}
+
+function Spinner({ className = "" }: { className?: string }) {
+  return (
+    <svg className={`motion-safe:animate-spin ${className}`} viewBox="0 0 24 24" fill="none" aria-hidden>
+      <circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" className="opacity-25" />
+      <path d="M22 12a10 10 0 0 0-10-10" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
+    </svg>
   );
 }
 

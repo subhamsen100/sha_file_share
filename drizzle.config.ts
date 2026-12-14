@@ -1,4 +1,7 @@
 import { defineConfig } from "drizzle-kit";
+import { loadEnv } from "./scripts/load-env";
+
+loadEnv();
 
 export default defineConfig({
   schema: "./lib/db/schema.ts",

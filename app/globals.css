@@ -8,3 +8,9 @@
   -webkit-text-size-adjust: 100%;
 }
 body { background: #f6f7f9; color: #171717; }
+
+/* indeterminate progress bar in the upload loader */
+@keyframes loader {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(300%); }
+}
