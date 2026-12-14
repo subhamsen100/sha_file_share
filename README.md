@@ -81,10 +81,9 @@ resets the password and TOTP and signs out existing sessions.
 
 ### 4. Vercel
 1. Import the project and set every variable from `.env.example`.
-2. `vercel.json` runs the cleanup cron every 15 minutes. **On the Hobby plan
-   change the schedule to daily (e.g. `0 3 * * *`)** or the deploy is rejected.
-   Lazy purges on admin page loads and new uploads (at most once per 5 min) keep
-   things tidy in between.
+2. `vercel.json` runs the cleanup cron once a day at 03:00 UTC (08:30 IST),
+   which works on Hobby. Lazy purges on admin page loads and new uploads (at most
+   once per 5 min) delete expired jobs in between.
 3. Note: Vercel Hobby is for non-commercial use only; a shop portal needs Pro.
 
 ### Local development
