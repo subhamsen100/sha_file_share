@@ -56,9 +56,10 @@ Files never pass through Vercel functions (4.5 MB body limit). Object keys are
 ### 1. Cloudflare R2
 1. Create a private bucket, e.g. `suman-uploads`. Do not enable public access.
 2. Create an R2 API token with *Object Read & Write* on that bucket only.
-3. CORS: edit `r2-cors.json` with your domain, then paste it into
-   *Bucket → Settings → CORS policy*. `GET` is needed for the admin ZIP download.
-   Add `http://localhost:3000` while developing.
+3. CORS (without it every upload fails with "did not finish uploading"): edit
+   `r2-cors.json` with every address the site is opened on (custom domain and
+   `*.vercel.app`), then paste it into *Bucket → Settings → CORS policy*. `GET`
+   is needed for the admin ZIP download. Add `http://localhost:3000` for local dev.
 4. Lifecycle rules (*Bucket → Settings → Object lifecycle rules*):
    - Delete objects 90 days after upload (prefix `b/`).
    - Abort incomplete multipart uploads after 1 day.
@@ -68,6 +69,18 @@ Add a widget for your domain (mode: Managed). Copy the site key and secret.
 
 ### 3. Neon Postgres
 Add Neon from the Vercel Marketplace (sets `DATABASE_URL`), then run the migration:
+
+Against production, point the scripts at the pulled file (no `source`; values
+with `&` break in the shell):
+
+```bash
+npx vercel env pull .env.production.local --environment=production
+ENV_FILE=.env.production.local npm run db:migrate
+ENV_FILE=.env.production.local npm run admin:create -- you@example.in
+rm .env.production.local
+```
+
+Locally:
 
 ```bash
 cp .env.example .env.local   # fill in values

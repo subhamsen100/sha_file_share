@@ -1,9 +1,11 @@
 [
   {
-    "AllowedOrigins": ["https://YOUR-DOMAIN.in"],
+    "AllowedOrigins": [
+      "https://sha-file-share.vercel.app",
+      "http://localhost:3000"
+    ],
     "AllowedMethods": ["PUT", "GET"],
     "AllowedHeaders": ["content-type"],
-    "ExposeHeaders": [],
     "MaxAgeSeconds": 3600
   }
 ]

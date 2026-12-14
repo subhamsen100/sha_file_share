@@ -1,6 +1,6 @@
 // Deletes a user and all their sessions.
 //   npm run admin:delete -- old@example.com
-// Uses DATABASE_URL from the shell, .env.local or .env (in that order).
+// Uses DATABASE_URL from ENV_FILE=<file>, else the shell, .env.local or .env.
 import { neon } from "@neondatabase/serverless";
 import { loadEnv } from "./load-env";
 

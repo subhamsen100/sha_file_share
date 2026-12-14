@@ -1,6 +1,6 @@
 // Applies the SQL files in ./drizzle over Neon's HTTP driver (no WebSocket needed).
 //   npm run db:migrate
-// Uses DATABASE_URL from the shell, .env.local or .env (in that order).
+// Uses DATABASE_URL from ENV_FILE=<file>, else the shell, .env.local or .env.
 import { neon } from "@neondatabase/serverless";
 import { drizzle } from "drizzle-orm/neon-http";
 import { migrate } from "drizzle-orm/neon-http/migrator";
