@@ -1,0 +1,10 @@
+@import "tailwindcss";
+
+:root {
+  /* System fonts only: no font download. Bengali/Devanagari use the OS fonts. */
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Noto Sans Bengali",
+    "Noto Sans Devanagari", "Nirmala UI", sans-serif;
+  color-scheme: light;
+  -webkit-text-size-adjust: 100%;
+}
+body { background: #f6f7f9; color: #171717; }
